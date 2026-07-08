@@ -178,14 +178,25 @@ if(MSVC)
     # multiple source files" because bare /Tc swallows the next token.
 else()
     # GCC/Clang: legacy code uses gnu89, compat uses gnu11
-    set_source_files_properties(${ENGINE_SRCS} ${GAME_SRCS}
-        PROPERTIES COMPILE_FLAGS "-std=gnu89 -w -x c")
-    set_source_files_properties(${COMPAT_SRCS}
-        PROPERTIES COMPILE_FLAGS "-std=gnu11 -Wall")
-    # Fast math for engine rendering (fixed-point safe)
-    # Append -ffast-math to the base flags set above to avoid override
-    set_source_files_properties(SRC/ENGINE.C
-        PROPERTIES APPEND_STRING COMPILE_FLAGS " -ffast-math")
+    # Note: each file gets exactly ONE set_source_files_properties() call with
+    # its full option list. CMake 4.x's Ninja generator has two related bugs
+    # (reproduced independently of this project, not specific to it):
+    #  1) COMPILE_OPTIONS set via a single multi-file call is silently dropped.
+    #  2) A second APPEND call on the same file clobbers (does not merge with)
+    #     the first call's value instead of appending to it.
+    # Building the full per-file option list in a variable first, then issuing
+    # one PROPERTIES call per file, avoids both.
+    foreach(_src ${ENGINE_SRCS} ${GAME_SRCS})
+        set(_opts "-std=gnu89;-w;-x;c")
+        if(_src STREQUAL "SRC/ENGINE.C")
+            # Fast math for engine rendering (fixed-point safe)
+            list(APPEND _opts "-ffast-math")
+        endif()
+        set_source_files_properties(${_src} PROPERTIES LANGUAGE C COMPILE_OPTIONS "${_opts}")
+    endforeach()
+    foreach(_src ${COMPAT_SRCS})
+        set_source_files_properties(${_src} PROPERTIES COMPILE_OPTIONS "-std=gnu11;-Wall")
+    endforeach()
     # Strip symbols in release builds (Unix/Linux)
     if(CMAKE_BUILD_TYPE STREQUAL "Release")
         target_link_options(duke3d PRIVATE -s)
@@ -198,12 +209,20 @@ set_source_files_properties(SRC/ENGINE.C PROPERTIES COMPILE_DEFINITIONS ENGINE)
 # Link libraries — prefer modern imported targets (SDL2 2.24+)
 if(TARGET SDL2::SDL2)
     target_link_libraries(duke3d PRIVATE SDL2::SDL2)
-    if(TARGET SDL2::SDL2main)
+    if(MSVC AND TARGET SDL2::SDL2main)
         target_link_libraries(duke3d PRIVATE SDL2::SDL2main)
     endif()
 else()
     target_link_libraries(duke3d PRIVATE ${SDL2_LIBRARIES})
 endif()
+# Note: SDL2main is intentionally NOT linked for non-MSVC (MinGW/GCC) builds.
+# This codebase defines a plain main() rather than SDL_main (it never includes
+# SDL_main.h's main->SDL_main rename macro), so linking SDL2main.a fails with
+# "undefined reference to SDL_main" — its WinMain shim expects that renamed
+# symbol. MinGW-w64's own default CRT startup already calls plain main()
+# correctly under -mwindows without needing SDL2main's bridge at all. This
+# mirrors the MSVC branch above, which sidesteps the same bridge via
+# /ENTRY:mainCRTStartup instead.
 
 if(SDL2_mixer_FOUND)
     target_compile_definitions(duke3d PRIVATE HAVE_SDL2_MIXER)
