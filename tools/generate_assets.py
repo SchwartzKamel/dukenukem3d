@@ -1202,7 +1202,7 @@ def _generate_texture_worker(task):
         else:
             img = proc_generic(tw, th, (128, 128, 128), 100 + tile_num)
         
-        indexed = quantize_image(img, palette)
+        indexed = quantize_image(img, palette, dither=True)  # dither opaque textures (smoother gradients)
         col_major = rgb_to_column_major(indexed, tw, th)
         return (tile_num, (tw, th, 0, col_major))
     except (ValueError, OSError, KeyError, AttributeError) as e:
@@ -2793,7 +2793,7 @@ def main():
                     img = proc_generic(tw, th, (128, 128, 128), 100 + tile_num)
                 print(f"    [Procedural] OK")
 
-            indexed = quantize_image(img, palette)
+            indexed = quantize_image(img, palette, dither=True)  # dither opaque textures (smoother gradients)
             col_major = rgb_to_column_major(indexed, tw, th)
             tiles[tile_num] = (tw, th, 0, col_major)
 

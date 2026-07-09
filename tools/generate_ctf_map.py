@@ -67,7 +67,7 @@ LOTAG_VAULT  = 0x5641  # Flag 5: vault room
 
 ROOM_W  = 10240   # 10 tiles wide
 ROOM_H  = 10240   # 10 tiles tall
-CEIL_Z  = -(48 << 8)   # ceiling height (negative = up)
+CEIL_Z  = -(64 << 8)   # ceiling height (negative = up); raised from 48 (128 felt too tall/floaty)
 FLOOR_Z = 0
 
 # X origins of each connected room (increasing X = east)

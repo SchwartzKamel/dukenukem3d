@@ -41,6 +41,29 @@ void ctf_run_tick_hook(void)
         h();
 }
 
+/* --- Flag 6 (POINTER_CHAIN): multi-level pointer / heap indirection -------- */
+ctf_chain_t *ctf_keyholder = NULL;   /* published pointer; heap struct lives behind it */
+
+void ctf_chain_init(void)
+{
+    /* Allocate the indirection on the heap once; its address is NOT published
+       (only the pointer's is), so the player must follow the pointer to reach it. */
+    if (!ctf_keyholder)
+        ctf_keyholder = (ctf_chain_t *)calloc(1, sizeof(ctf_chain_t));
+    if (ctf_keyholder) {
+        ctf_keyholder->guard = 0x0BADF00D;   /* decoy value at offset 0 */
+        ctf_keyholder->lock  = 0;            /* (re)locked for this level */
+    }
+}
+
+void ctf_chain_check(void)
+{
+    /* The gate opens only when the player has walked the pointer chain and written
+       the magic into ->lock — emit is idempotent, so this is safe to call per tick. */
+    if (ctf_keyholder && ctf_keyholder->lock == CTF_CHAIN_MAGIC)
+        ctf_emit_flag(6, "ghvctf{p01nt3r_ch41n_w4lk3r}");
+}
+
 static int _events_on(void)
 {
     if (_events_enabled < 0) {

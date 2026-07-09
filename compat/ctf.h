@@ -10,6 +10,7 @@
  *   3 — GHOST_WALK   (teleport to sealed room)
  *   4 — VAULT        (vault code discovered)
  *   5 — CODE_EXEC    (control-flow hijack: redirect a called-through hook)
+ *   6 — POINTER_CHAIN(multi-level pointer: follow ctf_keyholder, write the lock)
  */
 #ifndef CTF_H
 #define CTF_H
@@ -18,7 +19,7 @@
 extern "C" {
 #endif
 
-#define CTF_NUM_FLAGS 6
+#define CTF_NUM_FLAGS 7
 
 /* Emit flag N. Writes to atomic_shell_flags.log and sets ctf_flags_captured[n].
  * No-ops if already captured. flag_text is the full ghvctf{...} string. */
@@ -57,6 +58,23 @@ void ctf_clear_hud_message(void);
 extern void (*ctf_tick_hook)(void);
 void ctf_grant_codeexec(void);   /* the "win" function; never called in normal flow */
 void ctf_run_tick_hook(void);    /* call once per CTF tick; null-checks the slot */
+
+/* --- Flag 6 (POINTER_CHAIN): multi-level pointer / heap indirection --------
+ * Every other flag is solvable from a published *static* address (easy mode).
+ * This one is not: ctf_keyholder is a published GLOBAL pointer to a heap-
+ * allocated struct, and the gate (`lock`, at offset 4) lives inside that struct.
+ * The memory map publishes only the address of the ctf_keyholder POINTER, so the
+ * hack is: read the pointer, follow it, write CTF_CHAIN_MAGIC to *(ptr)+4. Teaches
+ * the multi-level pointer scan that defeats the published-address shortcut.
+ * Uses plain int (matches the rest of ctf.* / no stdint dependency in legacy TUs). */
+typedef struct ctf_chain_s {
+    int guard;   /* offset 0: decoy / padding */
+    int lock;    /* offset 4: write CTF_CHAIN_MAGIC here to open the chain */
+} ctf_chain_t;
+extern ctf_chain_t *ctf_keyholder;   /* published pointer; base of the chain */
+#define CTF_CHAIN_MAGIC 0x00C0FFEE   /* the value to write into ->lock */
+void ctf_chain_init(void);   /* allocate + (re)lock the keyholder; call on level enter */
+void ctf_chain_check(void);  /* if ->lock == CTF_CHAIN_MAGIC, emit flag 6 (idempotent) */
 
 #ifdef __cplusplus
 }

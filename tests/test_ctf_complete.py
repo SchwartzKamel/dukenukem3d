@@ -42,7 +42,7 @@ def test_all_captured_event_emitted_on_full_solve(tmp_path):
     """Capturing all flags emits the one-shot all_captured completion event."""
     solver = _solver()
     ev = tmp_path / "events.jsonl"
-    flags = list(range(6))   # all CTF_NUM_FLAGS (0..5, incl. the G2-A code-exec flag)
+    flags = list(range(7))   # all CTF_NUM_FLAGS (0..6, incl. code-exec + pointer-chain)
     captured = solver.solve(flags, verbose=True,
                             extra_env={"DUKE3D_EVENT_LOG": str(ev)})
     assert all(captured.get(n) for n in flags), f"not all flags captured: {captured}"

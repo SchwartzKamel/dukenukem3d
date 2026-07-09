@@ -2,6 +2,7 @@
 from palette import build_palette, create_palette_dat, quantize_image, _nearest_color, _validate_palette_input
 from PIL import Image
 import pytest
+import numpy as np
 
 
 def test_palette_has_256_colors():
@@ -247,3 +248,65 @@ def test_create_palette_dat_accepts_valid_custom_palette():
     assert isinstance(dat, bytes)
     assert len(dat) >= 768
 
+
+
+# ---------------------------------------------------------------------------
+# Floyd-Steinberg dithering (asset-pipeline graphics optimization)
+# ---------------------------------------------------------------------------
+
+def _gradient_image(w=64, h=64):
+    """A smooth diagonal gradient — the worst case for colour banding."""
+    img = Image.new("RGB", (w, h))
+    px = img.load()
+    for y in range(h):
+        for x in range(w):
+            t = (x + y) / (w + h - 2)
+            px[x, y] = (int(20 + t * 200), int(180 * (1 - t) + 20), int(120 + t * 100))
+    return img
+
+
+def test_quantize_dither_size_and_valid_indices():
+    pal = build_palette()
+    result = quantize_image(_gradient_image(48, 32), pal, dither=True)
+    assert len(result) == 48 * 32
+    assert all(0 <= b <= 255 for b in result)
+
+
+def test_quantize_dither_is_deterministic():
+    """Error diffusion must be reproducible so GRPs stay deterministic."""
+    pal = build_palette()
+    img = _gradient_image()
+    assert quantize_image(img, pal, dither=True) == quantize_image(img, pal, dither=True)
+
+
+def test_quantize_default_is_flat_not_dithered():
+    """dither=False (the default) keeps the original flat nearest-colour mapping."""
+    pal = build_palette()
+    img = _gradient_image()
+    assert quantize_image(img, pal) == quantize_image(img, pal, dither=False)
+    assert len(set(quantize_image(img, pal, dither=True))) > len(set(quantize_image(img, pal)))
+
+
+def test_quantize_dither_reduces_banding():
+    """Dithering lowers local-average (perceived) colour error on a gradient."""
+    pal = build_palette()
+    palarr = np.array(pal, dtype=np.float32)
+    img = _gradient_image(64, 64)
+    orig = np.asarray(img, dtype=np.float32)
+
+    def block_err(indices):
+        rec = palarr[np.frombuffer(indices, dtype=np.uint8)].reshape(64, 64, 3)
+        box = lambda a: a.reshape(16, 4, 16, 4, 3).mean(axis=(1, 3))
+        return float(np.sqrt(((box(rec) - box(orig)) ** 2).sum(2)).mean())
+
+    flat_err = block_err(quantize_image(img, pal, dither=False))
+    dith_err = block_err(quantize_image(img, pal, dither=True))
+    assert dith_err < flat_err * 0.6  # >= 40% less perceived banding
+
+
+def test_quantize_dither_flat_fill_stays_uniform():
+    """A flat fill of an exact palette colour produces no dithering noise."""
+    pal = build_palette()
+    r, g, b = pal[100]
+    img = Image.new("RGB", (32, 32), (r, g, b))
+    assert len(set(quantize_image(img, pal, dither=True))) == 1

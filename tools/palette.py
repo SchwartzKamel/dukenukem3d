@@ -288,6 +288,52 @@ _palette_cache = None
 _palette_list = None
 
 
+def _quantize_floyd_steinberg(arr, palette, width, height):
+    """Deterministic Floyd-Steinberg error-diffusion quantisation.
+
+    For continuous-tone textures (walls/floors/AI), diffusing the quantisation
+    error to neighbouring pixels instead of hard-snapping each pixel removes the
+    colour banding that flat nearest-colour mapping produces, giving the eye the
+    impression of more colour depth within the same fixed 256-colour palette.
+
+    Uses exact nearest-colour matching per pixel (same metric as the flat path),
+    so a flat fill of an exact palette colour stays perfectly uniform and only
+    genuine in-between colours get dithered. Fully deterministic (no RNG): the
+    same image + palette always yield the same bytes, preserving the pipeline's
+    reproducibility guarantees.
+    """
+    pal = np.asarray(palette, dtype=np.float32)  # (256, 3)
+    pal_r, pal_g, pal_b = pal[:, 0], pal[:, 1], pal[:, 2]
+    work = arr.astype(np.float32).tolist()  # height x width x 3 Python floats
+    out = bytearray(width * height)
+    for y in range(height):
+        row = work[y]
+        nrow = work[y + 1] if (y + 1) < height else None
+        base = y * width
+        for x in range(width):
+            r, g, b = row[x]
+            dr = pal_r - r
+            dg = pal_g - g
+            db = pal_b - b
+            idx = int(np.argmin(dr * dr + dg * dg + db * db))
+            out[base + x] = idx
+            pr, pg, pb = palette[idx]
+            er, eg, eb = r - pr, g - pg, b - pb
+            if x + 1 < width:  # 7/16 -> right
+                n = row[x + 1]
+                n[0] += er * 0.4375; n[1] += eg * 0.4375; n[2] += eb * 0.4375
+            if nrow is not None:
+                if x > 0:  # 3/16 -> below-left
+                    n = nrow[x - 1]
+                    n[0] += er * 0.1875; n[1] += eg * 0.1875; n[2] += eb * 0.1875
+                n = nrow[x]  # 5/16 -> below
+                n[0] += er * 0.3125; n[1] += eg * 0.3125; n[2] += eb * 0.3125
+                if x + 1 < width:  # 1/16 -> below-right
+                    n = nrow[x + 1]
+                    n[0] += er * 0.0625; n[1] += eg * 0.0625; n[2] += eb * 0.0625
+    return bytes(out)
+
+
 def _ensure_cache(palette):
     global _palette_cache, _palette_list
     if _palette_list is palette and _palette_cache is not None:
@@ -296,12 +342,15 @@ def _ensure_cache(palette):
     _palette_list = palette
 
 
-def quantize_image(pil_image, palette=None):
+def quantize_image(pil_image, palette=None, dither=False):
     """Convert a PIL RGB image to 8-bit paletted pixels using our palette.
 
     Args:
         pil_image: PIL Image in RGB mode.
         palette: optional list of 256 (r,g,b). Defaults to build_palette().
+        dither: when True, apply deterministic Floyd-Steinberg error-diffusion
+            dithering (smoother gradients / less banding on continuous-tone
+            textures). Default False keeps the fast flat nearest-colour mapping.
 
     Returns:
         bytes of palette indices in row-major order.
@@ -314,6 +363,9 @@ def quantize_image(pil_image, palette=None):
     
     # Convert image to numpy array: shape (height, width, 3), dtype uint8
     arr = np.asarray(img, dtype=np.uint8)
+
+    if dither:
+        return _quantize_floyd_steinberg(arr, palette, width, height)
     
     # Reshape to flat array of pixels: (height*width, 3)
     pixels_flat = arr.reshape(-1, 3)

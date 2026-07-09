@@ -8357,6 +8357,12 @@ int main(int argc,char **argv)
             fprintf(mm, "#   tick (8 bytes, starts 0). Write ctf_grant_codeexec's address into\n");
             fprintf(mm, "#   it -> the engine runs the grant function -> ghvctf{c0d3_3x3c_h1j4ck}.\n");
             fprintf(mm, "#\n");
+            fprintf(mm, "# FLAG 7 (POINTER_CHAIN): Walk a multi-level pointer.\n");
+            fprintf(mm, "#   ctf_keyholder is a POINTER (8 bytes) to a heap struct. Read it to get\n");
+            fprintf(mm, "#   the struct address, add 4 (the ->lock field), and write 0x00C0FFEE there\n");
+            fprintf(mm, "#   -> the chain opens -> ghvctf{p01nt3r_ch41n_w4lk3r}. A static address won't\n");
+            fprintf(mm, "#   do: the struct is heap-allocated, so you must follow the pointer.\n");
+            fprintf(mm, "#\n");
             }
             fprintf(mm, "ctf_timer            = 0x%llX  # int32, 4 bytes  (Flag 3: countdown, -1=inactive)\n",
                     (unsigned long long)(uintptr_t)&ctf_timer);
@@ -8388,6 +8394,8 @@ int main(int argc,char **argv)
                     (unsigned long long)(uintptr_t)&ctf_tick_hook);
             fprintf(mm, "ctf_grant_codeexec   = 0x%llX  # function address, 8 bytes  (Flag 6: the win function to redirect the hook to)\n",
                     (unsigned long long)(uintptr_t)&ctf_grant_codeexec);
+            fprintf(mm, "ctf_keyholder        = 0x%llX  # ctf_chain_t* pointer, 8 bytes  (Flag 7: READ this pointer, follow it +4 to ->lock, write 0x00C0FFEE)\n",
+                    (unsigned long long)(uintptr_t)&ctf_keyholder);
             fprintf(mm, "#\n");
             fprintf(mm, "# Boss health: sprite[ctf_boss1_sprite].extra\n");
             fprintf(mm, "# sprite[] array base = 0x%llX  (each sprite = 44 bytes)\n",
@@ -8524,6 +8532,7 @@ int main(int argc,char **argv)
             startup_log("CTF G1-A: arena targets synced");
     }
     ctf_reset();
+    ctf_chain_init();   /* Flag 6: (re)arm the heap pointer-chain for this level */
     /* D1: a fresh funnel for this level (truncates atomic_shell_events.jsonl) */
     ctf_set_clock(totalclock);
     ctf_event(-1, "level_enter", "CTF1", totalclock);
@@ -9617,6 +9626,10 @@ char domovethings(void)
            ctf_grant_codeexec's address into ctf_codeexec_hook makes it fire — a
            callback/vtable-hijack challenge. */
         ctf_run_tick_hook();
+
+        /* POINTER_CHAIN (flag 6): emit once the player has walked the published
+           ctf_keyholder pointer and written CTF_CHAIN_MAGIC into the heap ->lock. */
+        ctf_chain_check();
 
         /* G5-HINT (FPE S2): graduated stuck-nudge. If the player makes no capture
            progress for a while, escalate a teaching hint so a stuck/dying player

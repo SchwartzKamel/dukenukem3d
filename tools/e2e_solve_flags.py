@@ -46,6 +46,7 @@ FLAG_TEXT = {
     3: "ghvctf{gh0st_w4lk3r}",
     4: "ghvctf{m4st3r_h4x0r_0v3rm1nd}",
     5: "ghvctf{c0d3_3x3c_h1j4ck}",
+    6: "ghvctf{p01nt3r_ch41n_w4lk3r}",
 }
 
 # ── Win32 process memory ────────────────────────────────────────────────────
@@ -117,7 +118,7 @@ def parse_memmap(text):
                 "ctf_timer_start", "ctf_vault_code", "ctf_ghost_target_x",
                 "ctf_ghost_target_y", "ctf_ghost_target_z", "ctf_boss1_sprite",
                 "ctf_boss2_sprite", "ctf_vault_unlocked",
-                "ctf_codeexec_hook", "ctf_grant_codeexec",
+                "ctf_codeexec_hook", "ctf_grant_codeexec", "ctf_keyholder",
                 "ctf_timer_target_x", "ctf_timer_target_y",
                 "ctf_vault_target_x", "ctf_vault_target_y"]:
         m = re.search(rf"^{key}\s*=\s*(0x[0-9A-Fa-f]+)", text, re.M)
@@ -313,8 +314,28 @@ def solve_flag5(mem, mm):
     return False
 
 
+def solve_flag6(mem, mm):
+    """Flag 6 — pointer chain / heap indirection. The memmap publishes only the
+    address of the ctf_keyholder POINTER (not the struct). Read it to follow the
+    pointer to the heap struct, then write CTF_CHAIN_MAGIC (0x00C0FFEE) to ->lock
+    at offset 4 — a multi-level pointer walk (a static address alone won't do)."""
+    base = mm.get("ctf_keyholder")
+    if not base:
+        return False
+    deadline = time.time() + 12.0
+    while time.time() < deadline:
+        b = mem.read(base, 8)
+        heap = int.from_bytes(b, "little") if b else 0
+        if heap:
+            mem.write_i32(heap + 4, 0x00C0FFEE)   # ->lock = CTF_CHAIN_MAGIC
+        if FLAGS_LOG.is_file() and FLAG_TEXT[6] in FLAGS_LOG.read_text(errors="replace"):
+            return True
+        time.sleep(0.05)
+    return False
+
+
 SOLVERS = {0: solve_flag0, 1: solve_flag1, 2: solve_flag2,
-           3: solve_flag3, 4: solve_flag4, 5: solve_flag5}
+           3: solve_flag3, 4: solve_flag4, 5: solve_flag5, 6: solve_flag6}
 
 
 # ── main ────────────────────────────────────────────────────────────────────
